@@ -80,7 +80,9 @@ endif()
 # Shared prepared-input GDN recurrence on the tensor cores (gdn_mma_tiles.cuh has the tiles it takes from llama.cpp's
 # mma.cuh). Either engine may link this library; the Poly Qwen35 adapter is the one caller so far. Keep FP32/BF16
 # hi+lo math separate from the MMQ targets' -use_fast_math compilation options.
-if(STRATA_BUILD_POLY AND STRATA_NATIVE_EXPERTS AND STRATA_ENABLE_CUDA)
+# Not the wave64 compat build: gdn_mma_tiles.cuh wants cuda_bf16.h and NVIDIA MMA instructions, which that layer
+# does not map (the gate of the library below, and test_gfx906_build_files.py, keep pace).
+if(STRATA_BUILD_POLY AND STRATA_NATIVE_EXPERTS AND STRATA_ENABLE_CUDA AND NOT STRATA_HIP_GFX906)
   add_library(strata_gdn_mma STATIC src/kernels/cuda/gdn_mma.cu)
   target_include_directories(strata_gdn_mma PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
   target_link_libraries(strata_gdn_mma PRIVATE ${_strata_gpu_runtime_target})

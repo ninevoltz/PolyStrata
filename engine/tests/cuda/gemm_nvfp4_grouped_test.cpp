@@ -117,6 +117,12 @@ int run(int K, const std::vector<int>& rows, std::mt19937& rng) {
 }  // namespace
 
 int main() {
+#if defined(STRATA_HIP_GFX906)
+    // gemm_iq_f16_grouped is a wave32 kernel (NVIDIA tensor cores / RDNA WMMA); the wave64 compat build refuses it
+    // and the engine never calls it there.  Skipped, like the no-card path below.
+    std::puts("gemm_nvfp4_grouped_test: the grouped IQ f16 GEMM is wave32-only, skipped");
+    return 77;
+#endif
     int cards = 0;
     if (cudaGetDeviceCount(&cards) != cudaSuccess || cards == 0) {
         std::puts("gemm_nvfp4_grouped_test: no card, skipped");

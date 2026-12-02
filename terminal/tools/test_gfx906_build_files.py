@@ -26,6 +26,12 @@ class Gfx906CMake(unittest.TestCase):
             before = text[:match.start()]
             self.assertGreater(before.rfind("#if defined(STRATA_HAVE_QWEN35)"), before.rfind("#endif"), match.group(0))
 
+    def test_gdn_mma_is_not_built_for_gfx906(self):
+        # gdn_mma_tiles.cuh includes cuda_bf16.h and builds on NVIDIA MMA instructions: the wave64 compat layer
+        # maps neither, so the tensor-core GDN library and its test stay out of the build
+        gdn = re.search(r"if\(STRATA_BUILD_POLY AND STRATA_NATIVE_EXPERTS AND STRATA_ENABLE_CUDA AND NOT STRATA_HIP_GFX906\)\n  add_library\(strata_gdn_mma", TEXT, re.S)
+        self.assertIsNotNone(gdn)
+
     def test_the_f16_stub_is_in_the_gfx906_build(self):
         # 0.2.16: llama.cpp's MMQ (and with it the trellis overlay and the W4A4 unit) is out of the tree; strata_pf_own, PolyStrata's own prompt
         # kernels, takes moe_f16_kq.cu and moe_p1a.cu on gfx906 (moe_fused_iq.cu calls them), and every .cu of src/ is compiled as HIP
