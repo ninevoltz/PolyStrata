@@ -522,6 +522,11 @@ if(STRATA_BUILD_POLY AND STRATA_NATIVE_EXPERTS AND (STRATA_ENABLE_CUDA OR STRATA
     target_link_libraries(poly_project_mixed_test PRIVATE strata_kernels ${_strata_gpu_runtime_target})
     add_test(NAME poly_project_mixed_test COMMAND poly_project_mixed_test)
     set_tests_properties(poly_project_mixed_test PROPERTIES SKIP_RETURN_CODE 77)
+    if(STRATA_HIP_GFX906)
+      # the wave64 compat build gates native_mmvq_many() on the CUDA layout (the wave-packed column kernels are
+      # tuned for wave32), so the test asks for that layout - as mmvq_multi_parity_cuda_layout does
+      set_tests_properties(poly_project_mixed_test PROPERTIES ENVIRONMENT "STRATA_MMVQ_WAVE=0")
+    endif()
   endif()
   # Inkling 2's cached IQ2_XXS / IQ2_XS / IQ2_S / IQ1_S / IQ1_M slots launches with MmvqSlots::lanes against the same
   # launches without it and native_mmvq(), bit for bit, on random blocks (no model); CUDA only, needs a card
