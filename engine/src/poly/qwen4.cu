@@ -1710,7 +1710,10 @@ q4_moe_combine_gr_write_kernel(float* r,
     const int t = blockIdx.y;
     const size_t first = (size_t) t * (size_t) n_used;
 
-    float fo_i = fo[(size_t) t * (size_t) n_embd + (size_t) i] * q4_sigmoid(sg[t]);
+    // fmaf(.., 0.0f) pins the product to its own rounding: unfused, mul_sigmoid() rounds fo * sigmoid and
+    // moe_sum()'s acc += s rounds again.  A plain multiply here lets clang fold it into the += below as one
+    // fma, which lands 1 ulp away on gfx908 (hipcc); an llvm.fma the contraction pass does not touch.
+    float fo_i = fmaf(fo[(size_t) t * (size_t) n_embd + (size_t) i], q4_sigmoid(sg[t]), 0.0f);
     float s = 0.0f;
     for (int k = 0; k < n_used; ++k) {
         float wk = w[first + k];
@@ -1744,7 +1747,10 @@ q4_mul_sigmoid_q8_1_kernel(const float* att, const float* qg, QB* q8, int head_d
     const int d = idx - h * head_dim;
     const size_t att_i = (size_t) t * (size_t) d_inner + (size_t) idx;
     const size_t g_i = ((size_t) t * (size_t) n_head + (size_t) h) * (size_t) (2 * head_dim) + (size_t) head_dim + (size_t) d;
-    const float y = att[att_i] * q4_sigmoid(qg[g_i]);
+    // fmaf(.., 0.0f): a plain multiply gets folded by hipcc's FMA contraction into warp_sum()'s first butterfly
+    // add below, which sums the un-rounded product and lands the fp16 ds sum 1 ulp away on gfx908; the unfused
+    // mul_sigmoid() rounds the product before quantize sums it.  Same pin as q4_moe_combine_gr_write_kernel.
+    const float y = fmaf(att[att_i], q4_sigmoid(qg[g_i]), 0.0f);
     q8_put(q8 + (size_t) t * (size_t) (d_inner >> 5), idx, y);
 }
 

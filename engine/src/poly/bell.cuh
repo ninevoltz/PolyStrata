@@ -6,6 +6,7 @@
 // no cache between the card and the host holds a stale copy.
 #pragma once
 
+#include <cuda_runtime.h>   // hipcc needs hip_runtime.h first: CUDA spells __forceinline__ a keyword, HIP a macro
 #include "strata/poly/kernels.hpp"
 
 #include <cstdint>

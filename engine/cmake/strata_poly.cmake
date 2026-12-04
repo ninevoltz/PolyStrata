@@ -105,9 +105,13 @@ endif()
 # ---- strata-poly: GLM 5.3 Flash (llama.cpp's glm5-next), read from its GGUF ----
 #
 # A second engine beside `strata`.  It shares the quantized matvec kernels, the grouped prompt kernel, the quant
-# layer and the GGUF reader.  On HIP it is the same CUDA-shaped code through the hip_compat headers (the wave32
-# RDNA backend; gfx906's wave64 compat layer is not supported here).
-if(STRATA_BUILD_POLY AND STRATA_NATIVE_EXPERTS AND (STRATA_ENABLE_CUDA OR STRATA_ENABLE_HIP) AND NOT STRATA_HIP_GFX906)
+# layer and the GGUF reader.  On HIP it is the same CUDA-shaped code through the hip_compat headers: the wave32
+# RDNA backend and the wave64 compat build alike (the GDN tensor-core library above stays out of the wave64
+# build; its callers run their non-MMA path).
+if(STRATA_BUILD_POLY AND STRATA_NATIVE_EXPERTS AND (STRATA_ENABLE_CUDA OR STRATA_ENABLE_HIP))
+  if(STRATA_POLY_MMQ AND STRATA_HIP_GFX906)
+    message(FATAL_ERROR "STRATA_POLY_MMQ needs the wave32 backend: llama.cpp's MMQ path is not carried by the wave64 compat build")
+  endif()
   if(STRATA_POLY_MMQ)
   # The prompt path's quantized products: llama.cpp's MMQ kernels (ggml-cuda, MIT) for the types the model's
   # GGUFs keep their matrices in (the list in src/poly/mmq.cu), compiled from the given checkout.  A library of its
@@ -187,7 +191,7 @@ if(STRATA_BUILD_POLY AND STRATA_NATIVE_EXPERTS AND (STRATA_ENABLE_CUDA OR STRATA
     target_include_directories(strata_poly_mmq PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${_strata_gpu_include_directories})
     target_compile_definitions(strata_poly_mmq PRIVATE STRATA_POLY_OWN=1)
     target_link_libraries(strata_poly_mmq PUBLIC strata_kernels ${_strata_gpu_runtime_target})
-    if(STRATA_ENABLE_HIP)
+    if(STRATA_ENABLE_HIP OR STRATA_HIP_GFX906)
       target_compile_definitions(strata_poly_mmq PRIVATE GGML_USE_HIP=1)   # fattn.cu: no kernel of either kind on HIP
     else()
       # fattn.cu with the arithmetic the llama.cpp build compiles it with (expf as __expf, approximate division,
@@ -233,7 +237,7 @@ if(STRATA_BUILD_POLY AND STRATA_NATIVE_EXPERTS AND (STRATA_ENABLE_CUDA OR STRATA
   target_include_directories(strata-poly PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${_strata_gpu_include_directories})
   # the driver's virtual memory calls: the attention caches grow with the conversation; on HIP they are HIP's
   # memory management calls, which the HIP runtime itself provides (hip_compat/cuda.h)
-  if(STRATA_ENABLE_HIP)
+  if(STRATA_ENABLE_HIP OR STRATA_HIP_GFX906)
     set(_strata_poly_driver "")
   else()
     set(_strata_poly_driver CUDA::cuda_driver)
@@ -399,8 +403,8 @@ if(STRATA_BUILD_POLY AND STRATA_NATIVE_EXPERTS AND (STRATA_ENABLE_CUDA OR STRATA
   add_test(NAME poly_hip_prefill_fp32_test COMMAND poly_hip_prefill_fp32_test)
   set_tests_properties(poly_hip_prefill_fp32_test PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 600)
   # fattn_q8() and fattn_f16() (llama.cpp's flash-attention kernel) against attend_batch(), and with `dec` fdec_q8()
-  # against attend(); needs a card, run by hand
-  if(STRATA_POLY_MMQ OR STRATA_ENABLE_CUDA)
+  # against attend(); needs a card, run by hand (the wave64 compat build does not carry either kernel)
+  if(STRATA_POLY_MMQ OR (STRATA_ENABLE_CUDA AND NOT STRATA_HIP_GFX906))
     add_executable(poly_fattn_test src/poly/fattn_test.cu src/poly/kernels.cu)
     target_include_directories(poly_fattn_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${CMAKE_CURRENT_SOURCE_DIR}/src/poly
                                                       ${_strata_gpu_include_directories})
@@ -502,7 +506,7 @@ if(STRATA_BUILD_POLY AND STRATA_NATIVE_EXPERTS AND (STRATA_ENABLE_CUDA OR STRATA
   endif()
   # Inkling 2's cached IQ3_S / IQ3_XXS slots launches with MmvqSlots::lanes against the same launches without it and
   # native_mmvq(), bit for bit, on random blocks (no model); CUDA only, needs a card
-  if(STRATA_ENABLE_CUDA)
+  if(STRATA_ENABLE_CUDA AND NOT STRATA_HIP_GFX906)
     add_executable(poly_iq3_lanes_test src/poly/iq3_lanes_test.cu)
     target_include_directories(poly_iq3_lanes_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${_strata_gpu_include_directories})
     target_link_libraries(poly_iq3_lanes_test PRIVATE strata_kernels ${_strata_gpu_runtime_target})
@@ -521,7 +525,7 @@ if(STRATA_BUILD_POLY AND STRATA_NATIVE_EXPERTS AND (STRATA_ENABLE_CUDA OR STRATA
   endif()
   # Inkling 2's cached IQ2_XXS / IQ2_XS / IQ2_S / IQ1_S / IQ1_M slots launches with MmvqSlots::lanes against the same
   # launches without it and native_mmvq(), bit for bit, on random blocks (no model); CUDA only, needs a card
-  if(STRATA_ENABLE_CUDA)
+  if(STRATA_ENABLE_CUDA AND NOT STRATA_HIP_GFX906)
     add_executable(poly_iq_slot_lanes_test src/poly/iq_slot_lanes_test.cu)
     target_include_directories(poly_iq_slot_lanes_test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/include ${_strata_gpu_include_directories})
     target_link_libraries(poly_iq_slot_lanes_test PRIVATE strata_kernels ${_strata_gpu_runtime_target})
@@ -558,6 +562,27 @@ if(STRATA_BUILD_POLY AND STRATA_NATIVE_EXPERTS AND (STRATA_ENABLE_CUDA OR STRATA
     target_link_libraries(poly_kv_int8_test PRIVATE ${_strata_gpu_blas_target} ${_strata_gpu_runtime_target}
                                                   ggml-cpu ggml-base Threads::Threads)
     add_test(NAME poly_kv_int8_test COMMAND poly_kv_int8_test)
+  endif()
+
+  # The wave64 compat build is HIP too: strata-poly's HIP-side code branches on STRATA_USE_HIP, the define the
+  # wave32 backend carries on its runtime target.  The directory property cannot carry it here: CMake reads it
+  # when it generates, not as targets are created, and CMakeLists.txt still creates Strata's own targets after
+  # strata_poly() is called - so the targets of this body get the define by name, and every poly target this
+  # body adds joins this list.
+  if(STRATA_HIP_GFX906)
+    foreach(_t strata_poly_mmq strata-poly poly_expert_parity poly_draft_race_test poly_layer_split_picks_test
+               poly_logits_dump poly_route_test poly_bell_test poly_defer_test poly_norm_q8_test
+               poly_gemm_small_test poly_inkling2_attend_test poly_ctrl_fast_test poly_attend_test
+               poly_ink_flash_test poly_inkling2_kvq8_test poly_inkling2_kvq4_test poly_hc_test
+               poly_merge_attn_test poly_hip_value_split_test poly_hip_split_attend_test poly_inkling2_wmma_test
+               poly_fattn_test poly_mmq_tiles_test poly_mmq_k32_test poly_mmq_paths_test poly_shortconv_test
+               poly_dsv4_test poly_inkling2_test poly_qwen4_test poly_dflash2_test poly_workers_test
+               poly_cpu_x4_test tmac_bench poly_mxfp4_test poly_project_mixed_test poly_kv_q8_test
+               poly_basinkv_test poly_kv_int8_test)
+      if(TARGET ${_t})
+        target_compile_definitions(${_t} PRIVATE STRATA_USE_HIP=1)
+      endif()
+    endforeach()
   endif()
 endif()
 endmacro()

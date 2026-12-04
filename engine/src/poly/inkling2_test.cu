@@ -2087,7 +2087,10 @@ void case_cuda_win() {
 // two products, after bf16_to_f32() for BF16 matrices, then ink_gate()), byte for byte, at row counts around the
 // prompt calls' and in place (out = cur, as the FFN's controller writes it); and against the reference.  The bits are
 // hipblasSgemm's where gemm_f32() calls it (HIP): CUDA's cuBLAS sums in another order, so there it is checked against
-// the reference only.
+// the reference only.  The wave64 compat build reads this too, and its hipBLASLt takes a third order per shape (it
+// picks its algorithm at run time, and small row counts land on another one on gfx908 than on wave32 cards): the
+// fused kernel stays bit-free of hipBLAS there, so the pair is compared within tolerance and every row count goes
+// against the double reference as well.
 void case_ctrl_up_gate() {
     void* blas = blas_create(stream());
     constexpr std::pair<int, int> cases[] = {{32, kEmbd}, {33, kEmbd}, {100, kEmbd}, {777, kEmbd},
@@ -2121,13 +2124,23 @@ void case_ctrl_up_gate() {
             }
             const auto got = out.get();
             const std::string what = fmt("ink_ctrl_up_gate %s, %d rows of %d", bf ? "BF16" : "F32", rows, embd);
-#if defined(__HIPCC__)
+#if defined(__HIPCC__) && !defined(STRATA_HIP_GFX906)
             same_bits(what + " = gemm_f32() x2 + ink_gate()", got, out2.get());
 #endif
             // in place: the FFN's controller writes its cur
             ink_ctrl_up_gate(dcur, dmsg, dch, gw, fw, dcur, embd, kRank, rows, stream(), bf);
             same_bits(what + ", out = cur", dcur.get(), got);
-            if (rows > 100) continue;
+#if defined(STRATA_HIP_GFX906)
+            {
+                const auto unfused = out2.get();
+                const std::vector<double> as_double(unfused.begin(), unfused.end());
+                compare(what + " = gemm_f32() x2 + ink_gate()", got, as_double, 2e-5);
+            }
+            const bool check_reference = true;
+#else
+            const bool check_reference = rows <= 100;
+#endif
+            if (!check_reference) continue;
             std::vector<double> ref((size_t) rows * embd);
             for (int t = 0; t < rows; ++t)
                 for (int i = 0; i < embd; ++i) {

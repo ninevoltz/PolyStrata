@@ -40,7 +40,7 @@ __device__ __forceinline__ int dp4a_i8(int a, int b, int c) {
         : "+&v"(c), "=&v"(lo), "=&v"(hi) : "v"(a), "v"(b));
     return c;
 #else
-    return strata::hip_compat::dp4a(a, b, c);
+    return __dp4a(a, b, c);   // both HIP shims provide it (wave32's intrinsics.hpp, wave64's strata_hip.h)
 #endif
 }
 
